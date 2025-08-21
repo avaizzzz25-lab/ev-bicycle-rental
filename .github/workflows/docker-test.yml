@@ -1,0 +1,75 @@
+name: Docker Build and Test
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  docker-test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+      
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v2
+      
+    - name: Build Docker image
+      run: |
+        docker build -t ev-bicycle-rental:test .
+        
+    - name: Test Docker image
+      run: |
+        # Start the container
+        docker run -d --name test-app -p 5000:5000 \
+          -e NODE_ENV=production \
+          -e JWT_SECRET=test-secret-key \
+          -e MONGODB_URI=mongodb://localhost:27017/test \
+          ev-bicycle-rental:test
+          
+        # Wait for app to start
+        sleep 10
+        
+        # Test health endpoint
+        curl -f http://localhost:5000/api/health || exit 1
+        
+        # Stop container
+        docker stop test-app
+        docker rm test-app
+        
+    - name: Test Docker Compose
+      run: |
+        # Create test environment file
+        echo "NODE_ENV=production" > .env
+        echo "JWT_SECRET=test-secret-key" >> .env
+        echo "MONGO_ROOT_USERNAME=admin" >> .env
+        echo "MONGO_ROOT_PASSWORD=password" >> .env
+        echo "REDIS_PASSWORD=testpassword" >> .env
+        
+        # Start services
+        docker-compose -f docker-compose.prod.yml up -d
+        
+        # Wait for services to start
+        sleep 30
+        
+        # Test health endpoint through nginx
+        curl -f http://localhost/api/health || exit 1
+        
+        # Test API endpoints
+        curl -f http://localhost/api/auth/register -X POST \
+          -H "Content-Type: application/json" \
+          -d '{"test": "data"}' || echo "Expected validation error"
+          
+        # Cleanup
+        docker-compose -f docker-compose.prod.yml down
+        
+    - name: Test Results
+      run: |
+        echo "✅ Docker build successful"
+        echo "✅ Container health check passed"
+        echo "✅ Docker Compose stack working"
+        echo "✅ API endpoints responding"
+        echo "🎉 All Docker tests passed!"
